@@ -112,8 +112,10 @@ general-purpose tile services are deliberately excluded.
 
 ## XIAO nRF52840 board (BKBroiler Mesh V2.1)
 
-`variants/xiao_nrf52/platformio.ini` adds `Xiao_nrf52_bkmesh_companion_radio_ble` alongside the
-stock XIAO envs (which are unchanged): XIAO nRF52840 + E22-900M30S + ATGM336H GPS + MAX17048.
+`variants/xiao_nrf52/platformio.ini` adds `Xiao_nrf52_bkmesh_companion_radio_ble` and
+`Xiao_nrf52_bkmesh_repeater` alongside the stock XIAO envs (which are unchanged): XIAO nRF52840 +
+E22-900M30S + ATGM336H GPS + MAX17048. The companion is a BLE chat client; the repeater is the
+headless routing node (same hardware), configured over the serial CLI / admin password.
 
 | Function | Pins / setting |
 |---|---|
@@ -122,9 +124,12 @@ stock XIAO envs (which are unchanged): XIAO nRF52840 + E22-900M30S + ATGM336H GP
 | I2C | D6 (P1.11) = SDA, D7 (P1.12) = SCL; MAX17048 at 0x36 is the battery reading |
 | TX power | app limit 30 dBm; SX1262 driven at 20 into the 10 dB PA |
 
-Flash `dist/xiao_nrf52_bkmesh_v2_companion_ble.uf2` by double-tapping reset and dropping it on the
+Flash `dist/xiao_nrf52_bkmesh_v2_companion_ble.uf2` (chat client) or
+`dist/xiao_nrf52_bkmesh_v2_repeater.uf2` (router) by double-tapping reset and dropping it on the
 drive. The first boot resets once more while the NFC pads are switched to GPIO. Rebuild with
-`pio run -e Xiao_nrf52_bkmesh_companion_radio_ble -t create_uf2`.
+`pio run -e Xiao_nrf52_bkmesh_companion_radio_ble -t create_uf2` (or
+`-e Xiao_nrf52_bkmesh_repeater`). GPS stays on in both — on the repeater it keeps the clock set
+across reboots (no RTC), which MeshCore needs for packet timestamps.
 
 ## Shared-code changes against upstream
 

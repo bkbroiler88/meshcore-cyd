@@ -3,6 +3,14 @@
 CYD-specific changes on top of the [meshcore-dev/meshcore](https://github.com/meshcore-dev/meshcore)
 snapshot (`81dbae5`, 2026-10-15). Dates are when the change landed on `main`.
 
+## 2026-11-15
+
+- New env `Xiao_nrf52_bkmesh_repeater` — the BKBroiler Mesh V2.1 board (XIAO nRF52840 +
+  E22-900M30S + GPS + MAX17048) in the **repeater (router)** role: headless relay running the
+  `simple_repeater` firmware, configured over the serial CLI / admin password. Same hardware as
+  the companion env; GPS stays on so the clock survives reboots (no RTC) for packet timestamps.
+  Image: `dist/xiao_nrf52_bkmesh_v2_repeater.uf2` (+ `_dfu.zip`).
+
 ## 2026-11-09
 
 - Companion + repeater: **Settings > Orientation** — Landscape, Landscape 180, Portrait, Portrait 180
