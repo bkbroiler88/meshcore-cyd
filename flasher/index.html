@@ -54,6 +54,31 @@ corner markers.</p>
 <p class="muted">Images come from <code>dist/</code> in the repo. Prefer a cable and a flashing
 tool you trust? Every image is also a plain <code>esptool write_flash 0x0 &lt;file&gt;</code>.</p>
 
+<hr>
+
+<h2 style="font-size:1.15rem">XIAO nRF52840 (BKMesh V2.1) &mdash; drag-and-drop UF2</h2>
+<p>The XIAO nRF52840 node is not an ESP32, so it flashes by <strong>UF2
+drag-and-drop</strong>, not Web Serial &mdash; the button above does not apply to it.
+Double-tap the board's reset button; a <code>XIAO-SENSE</code> (or
+<code>FTHR840BOOT</code>) USB drive appears. Drag the matching <code>.uf2</code> onto
+that drive and the board reboots into the new firmware.</p>
+
+<div class="row">
+  &#128190; <a href="../dist/xiao_nrf52_bkmesh_v2_repeater.uf2" download>Repeater UF2</a>
+  <span class="muted">&mdash; headless router, GPS time-sync</span><br>
+  &#128190; <a href="../dist/xiao_nrf52_bkmesh_v2_companion_ble.uf2" download>Companion UF2</a>
+  <span class="muted">&mdash; BLE chat client, GPS</span>
+</div>
+
+<div class="row warn muted">
+  Both images boot on the MeshCore <strong>USA/Canada channel</strong>
+  (910.525&nbsp;MHz / 62.5&nbsp;kHz / SF7 / CR5) with GPS always on &mdash; firmware
+  <code>v1.18.0-bkmesh</code>. A board that already has stored prefs keeps its
+  <em>old</em> channel after a UF2 drop, so it can be deaf to US clients: retune it
+  over the serial CLI with <code>set radio 910.525,62.5,7,5</code> then reboot, or
+  erase its filesystem first.
+</div>
+
 <script type="module"
   src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
 <script>

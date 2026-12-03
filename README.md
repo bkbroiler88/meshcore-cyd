@@ -123,13 +123,21 @@ headless routing node (same hardware), configured over the serial CLI / admin pa
 | GPS | P0.09 / NFC1 = MCU TX, P0.10 / NFC2 = MCU RX, 9600 baud (NFC pads set to GPIO) |
 | I2C | D6 (P1.11) = SDA, D7 (P1.12) = SCL; MAX17048 at 0x36 is the battery reading |
 | TX power | app limit 30 dBm; SX1262 driven at 20 into the 10 dB PA |
+| Channel | MeshCore USA/Canada stock: 910.525 MHz / 62.5 kHz / SF7 / CR5 |
 
 Flash `dist/xiao_nrf52_bkmesh_v2_companion_ble.uf2` (chat client) or
 `dist/xiao_nrf52_bkmesh_v2_repeater.uf2` (router) by double-tapping reset and dropping it on the
 drive. The first boot resets once more while the NFC pads are switched to GPIO. Rebuild with
 `pio run -e Xiao_nrf52_bkmesh_companion_radio_ble -t create_uf2` (or
 `-e Xiao_nrf52_bkmesh_repeater`). GPS stays on in both — on the repeater it keeps the clock set
-across reboots (no RTC), which MeshCore needs for packet timestamps.
+across reboots (no RTC), which MeshCore needs for packet timestamps. Firmware `v1.18.0-bkmesh`
+(check with `ver`).
+
+Both boot on the MeshCore USA/Canada channel (910.525/62.5/SF7/CR5). That channel only seeds
+prefs on a **fresh** device — one that already has stored prefs keeps its old channel after a
+UF2 drop, so retune it with `set radio 910.525,62.5,7,5` + reboot (or erase its filesystem
+first). A channel mismatch is silent: the node boots and blinks but never answers neighbour
+requests or pings.
 
 ## Shared-code changes against upstream
 

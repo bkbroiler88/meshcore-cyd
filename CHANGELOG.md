@@ -3,6 +3,25 @@
 CYD-specific changes on top of the [meshcore-dev/meshcore](https://github.com/meshcore-dev/meshcore)
 snapshot (`81dbae5`, 2026-10-15). Dates are when the change landed on `main`.
 
+## 2026-12-03
+
+- **XIAO nRF52 bkmesh: fixed a deaf-channel bug.** The `bkmesh` repeater/companion envs
+  never set the LoRa channel, so they inherited `arduino_base`'s EU default
+  (`869.618 MHz / 62.5 / SF8`) — a different channel from the MeshCore USA/Canada stock
+  preset (`910.525 / 62.5 / SF7 / CR5`) that the phone app and the CYD client use. A bkmesh
+  node was therefore deaf to US-default clients: it never answered neighbour requests or
+  pings. The US-stock channel is now baked into the `[Xiao_nrf52_bkmesh]` base so both roles
+  boot on it.
+- GPS-always (`PERSISTANT_GPS` + `ENV_SKIP_GPS_DETECT`) and a real version stamp
+  (`v1.18.0-bkmesh`, check with `ver`) promoted into the base; the throwaway `*_gpson` test
+  envs are gone. The nRF52 has no RTC, so always-on GPS keeps the clock on both roles.
+- Rebuilt images: `dist/xiao_nrf52_bkmesh_v2_repeater.uf2` and
+  `dist/xiao_nrf52_bkmesh_v2_companion_ble.uf2` (+ `_dfu.zip`), added to the browser flasher
+  as drag-and-drop UF2 downloads.
+- **Already-provisioned devices keep their old channel** after a UF2 drop (the baked channel
+  only seeds prefs on first boot). Retune over the CLI: `set radio 910.525,62.5,7,5` + reboot,
+  or erase the filesystem first.
+
 ## 2026-11-15
 
 - New env `Xiao_nrf52_bkmesh_repeater` — the BKBroiler Mesh V2.1 board (XIAO nRF52840 +
