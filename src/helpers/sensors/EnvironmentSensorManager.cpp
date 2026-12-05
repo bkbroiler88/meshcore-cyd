@@ -930,6 +930,28 @@ void EnvironmentSensorManager::loop() {
   static unsigned long next_gps_update = 0;
   if (gps_active) {
     _location->loop();
+#if defined(NRF52_PLATFORM)
+    // GPS UART-stall watchdog. The nRF52 UARTE RX can latch up after an RX
+    // overrun during a long busy stretch (radio TX, flash, BLE): the GPS module
+    // keeps its fix and its LED still blinks, but Serial1 delivers no more bytes,
+    // so the node reports "no fix" until a reboot -- typically seen after many
+    // hours of continuous run. If NO valid NMEA has arrived for GPS_STALL_MS,
+    // cycle Serial1 to reset the UARTE DMA and recover in place. (nmeaStalled()
+    // keys on any good sentence, so a module still searching for a fix never
+    // trips it; non-serial providers inherit a no-op and are unaffected.)
+    static const uint32_t GPS_STALL_MS = 30000;
+    if (_location->nmeaStalled(GPS_STALL_MS)) {
+      Serial1.end();
+      Serial1.setPins(PIN_GPS_TX, PIN_GPS_RX);
+    #ifdef GPS_BAUD_RATE
+      Serial1.begin(GPS_BAUD_RATE);
+    #else
+      Serial1.begin(9600);
+    #endif
+      _location->noteStreamRestarted();
+      MESH_DEBUG_PRINTLN("GPS: NMEA stalled, Serial1 restarted");
+    }
+#endif
   }
   if ((long)(millis() - next_gps_update) > 0) {
 

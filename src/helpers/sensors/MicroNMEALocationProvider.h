@@ -75,6 +75,7 @@ class MicroNMEALocationProvider : public LocationProvider {
     bool _uart_seen = false;
     bool _nmea_seen = false;
     bool _fix_seen = false;
+    uint32_t _recover_count = 0;   // UART-stall watchdog restarts
 
     static uint32_t ageMs(unsigned long timestamp) {
         return (uint32_t)(millis() - timestamp);
@@ -175,6 +176,19 @@ public :
 
     void drain() { while (_gps_serial->available()) _gps_serial->read(); }
 
+    // Stall = we HAVE seen NMEA before, but none (valid checksum) has arrived
+    // for stale_ms. Keys on any good sentence, not just a fix, so a module that
+    // is merely searching (streaming GSV/GSA, no fix yet) is NOT seen as stalled.
+    bool nmeaStalled(uint32_t stale_ms) override {
+        return _nmea_seen && (uint32_t)(millis() - _last_nmea_ms) > stale_ms;
+    }
+    // Called by the UART owner right after it has cycled the serial port.
+    void noteStreamRestarted() override {
+        nmea.clear();                 // drop stale fix state; fresh NMEA restores it
+        _last_nmea_ms = millis();     // grace window before the next stall test
+        _recover_count++;
+    }
+
     const char* getSentence() const { return nmea.getSentence(); }
 
     void sendSentence(const char *sentence) override {
@@ -268,7 +282,7 @@ public :
         // Compact enough for CommonCLI's 160-byte reply buffer, including the
         // "req:" prefix added by CommonCLI.
         snprintf(out, out_size,
-            "en:%u ub:%lu ua:%s ok:%lu bad:%lu na:%s sat:%ld fix:%u fa:%s bc:%lu sc:%lu",
+            "en:%u ub:%lu ua:%s ok:%lu bad:%lu na:%s sat:%ld fix:%u fa:%s bc:%lu sc:%lu rc:%lu",
             isEnabled() ? 1U : 0U,
             (unsigned long)_uart_bytes,
             uart_age,
@@ -279,6 +293,7 @@ public :
             isValid() ? 1U : 0U,
             fix_age,
             (unsigned long)_begin_calls,
-            (unsigned long)_stop_calls);
+            (unsigned long)_stop_calls,
+            (unsigned long)_recover_count);
     }
 };

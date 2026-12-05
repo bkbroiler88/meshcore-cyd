@@ -3,6 +3,21 @@
 CYD-specific changes on top of the [meshcore-dev/meshcore](https://github.com/meshcore-dev/meshcore)
 snapshot (`81dbae5`, 2026-10-15). Dates are when the change landed on `main`.
 
+## 2026-12-04
+
+- **GPS UART-stall watchdog (nRF52).** On nRF52 the `Serial1`/UARTE RX can latch
+  up after an RX overrun during a long busy stretch (radio TX, flash, BLE): the
+  GPS module keeps its fix and its LED still blinks, but the MCU stops seeing
+  NMEA, so the node reports "no fix" until a reboot — typically after many hours
+  of continuous run, and it affects every nRF52 MeshCore GPS build, not just this
+  one. Added a watchdog in the shared sensor code: if no valid NMEA arrives for
+  30 s while GPS is active, it cycles `Serial1` to reset the UARTE DMA and
+  recovers in place, no reboot. Keys on any good sentence, so a module still
+  searching for a fix never trips it; non-serial providers (RAK i2c u-blox)
+  inherit a no-op. Each recovery bumps a counter shown in `gps diag` as `rc:`.
+  Touches `LocationProvider.h`, `MicroNMEALocationProvider.h`,
+  `EnvironmentSensorManager.cpp`. Rebuilt both XIAO nRF52 UF2s (+ `_dfu.zip`).
+
 ## 2026-12-03
 
 - **XIAO nRF52 bkmesh: fixed a deaf-channel bug.** The `bkmesh` repeater/companion envs

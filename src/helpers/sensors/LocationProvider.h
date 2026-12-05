@@ -27,6 +27,16 @@ public:
     virtual void loop() = 0;
     virtual bool isEnabled() = 0;
 
+    // --- GPS-UART stall watchdog (nRF52) ---------------------------------
+    // Some MCUs (notably nRF52 UARTE) can latch their serial RX after an
+    // overrun during a long busy stretch: the GPS module keeps its fix (LED
+    // still blinks) but the MCU stops seeing NMEA, so the node reports "no fix"
+    // until a reboot. A serial-fed provider reports a stall here; the owner of
+    // the UART (the sensor manager) cycles the port and calls noteStreamRestarted().
+    // Non-serial providers (e.g. i2c u-blox) inherit the no-op defaults.
+    virtual bool nmeaStalled(uint32_t stale_ms) { return false; }
+    virtual void noteStreamRestarted() { }
+
     // Format compact diagnostics in the caller-provided buffer. Providers that
     // have more information (for example UART counters) can override this.
     virtual void formatDiagnostics(char* out, size_t out_size) {
