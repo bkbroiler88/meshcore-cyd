@@ -3,6 +3,19 @@
 CYD-specific changes on top of the [meshcore-dev/meshcore](https://github.com/meshcore-dev/meshcore)
 snapshot (`81dbae5`, 2026-10-15). Dates are when the change landed on `main`.
 
+## 2026-12-06
+
+- **GPS watchdog now also catches "RX never armed at boot."** Field testing showed
+  a second flavour of the nRF52 UARTE bug: `gps diag` reporting `ub:0 / ua:never`
+  (not a single byte since boot) with the module still holding a fix — the UARTE
+  never started RX, so the Dec-04 watchdog (which only fired after NMEA had been
+  seen) never kicked in. `nmeaStalled()` now measures staleness from `begin()`
+  when no NMEA has been seen yet, so the watchdog cycles `Serial1` and re-arms RX
+  ~30 s into a dead-from-boot session too. A healthy module emits NMEA within
+  1–2 s of power, so there are still no false positives during normal acquisition.
+  Watch `gps diag` `rc:` climb and `ub:` start counting when it recovers. Rebuilt
+  both XIAO nRF52 UF2s (+ `_dfu.zip`).
+
 ## 2026-12-04
 
 - **GPS UART-stall watchdog (nRF52).** On nRF52 the `Serial1`/UARTE RX can latch

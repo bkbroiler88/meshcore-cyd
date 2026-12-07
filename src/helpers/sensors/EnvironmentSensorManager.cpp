@@ -931,14 +931,16 @@ void EnvironmentSensorManager::loop() {
   if (gps_active) {
     _location->loop();
 #if defined(NRF52_PLATFORM)
-    // GPS UART-stall watchdog. The nRF52 UARTE RX can latch up after an RX
-    // overrun during a long busy stretch (radio TX, flash, BLE): the GPS module
-    // keeps its fix and its LED still blinks, but Serial1 delivers no more bytes,
-    // so the node reports "no fix" until a reboot -- typically seen after many
-    // hours of continuous run. If NO valid NMEA has arrived for GPS_STALL_MS,
-    // cycle Serial1 to reset the UARTE DMA and recover in place. (nmeaStalled()
-    // keys on any good sentence, so a module still searching for a fix never
-    // trips it; non-serial providers inherit a no-op and are unaffected.)
+    // GPS UART-stall watchdog. The nRF52 UARTE RX can get stuck delivering no
+    // bytes in two ways: it LATCHES after an RX overrun during a long busy
+    // stretch (radio TX, flash, BLE) after hours of running, OR it never ARMS RX
+    // at boot (diag shows ub:0/ua:never). Either way the GPS module keeps its fix
+    // and its LED blinks, but Serial1 is silent, so the node reports "no fix"
+    // until a reboot. If NO valid NMEA has arrived for GPS_STALL_MS -- measured
+    // from the last good sentence, or from begin() when none has been seen yet --
+    // cycle Serial1 to reset the UARTE and re-arm RX in place. A healthy module
+    // emits NMEA within ~1-2 s of power even without a fix, so this never trips
+    // during normal acquisition; non-serial providers inherit a no-op.
     static const uint32_t GPS_STALL_MS = 30000;
     if (_location->nmeaStalled(GPS_STALL_MS)) {
       Serial1.end();

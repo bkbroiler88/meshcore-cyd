@@ -76,6 +76,7 @@ class MicroNMEALocationProvider : public LocationProvider {
     bool _nmea_seen = false;
     bool _fix_seen = false;
     uint32_t _recover_count = 0;   // UART-stall watchdog restarts
+    unsigned long _activity_ref_ms = 0;  // begin()/restart time: stall reference before any NMEA seen
 
     static uint32_t ageMs(unsigned long timestamp) {
         return (uint32_t)(millis() - timestamp);
@@ -115,6 +116,7 @@ public :
 
     void begin() override {
         _begin_calls++;
+        _activity_ref_ms = millis();   // start the stall clock even before the first byte
         claim();
         if (_pin_en != -1) {
             digitalWrite(_pin_en, GPS_EN_ACTIVE);
@@ -176,16 +178,23 @@ public :
 
     void drain() { while (_gps_serial->available()) _gps_serial->read(); }
 
-    // Stall = we HAVE seen NMEA before, but none (valid checksum) has arrived
-    // for stale_ms. Keys on any good sentence, not just a fix, so a module that
-    // is merely searching (streaming GSV/GSA, no fix yet) is NOT seen as stalled.
+    // Stalled = no valid-checksum NMEA for stale_ms. Covers BOTH failure flavours
+    // of the nRF52 UARTE RX bug: (a) it latched after running for a while
+    // (we had seen NMEA, now none -> measured from _last_nmea_ms), and (b) it
+    // never armed RX at this boot (ub:0/ua:never, _nmea_seen still false ->
+    // measured from begin()/last-restart via _activity_ref_ms). Keys on any good
+    // sentence, so a module merely searching for a fix (streaming GSV/GSA) never
+    // trips it; a healthy module emits NMEA within ~1-2 s of power regardless of
+    // fix, so stale_ms of tens of seconds has no false positives.
     bool nmeaStalled(uint32_t stale_ms) override {
-        return _nmea_seen && (uint32_t)(millis() - _last_nmea_ms) > stale_ms;
+        unsigned long ref = _nmea_seen ? _last_nmea_ms : _activity_ref_ms;
+        return (uint32_t)(millis() - ref) > stale_ms;
     }
     // Called by the UART owner right after it has cycled the serial port.
     void noteStreamRestarted() override {
         nmea.clear();                 // drop stale fix state; fresh NMEA restores it
         _last_nmea_ms = millis();     // grace window before the next stall test
+        _activity_ref_ms = millis();  // restart the pre-NMEA stall clock too
         _recover_count++;
     }
 
