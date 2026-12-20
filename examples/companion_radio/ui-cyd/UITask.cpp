@@ -993,6 +993,7 @@ void UITask::fillStats() {
   snprintf(v, sizeof(v), "%lu / %lu", (unsigned long)the_mesh.getNumRecvFlood(), (unsigned long)the_mesh.getNumSentFlood()); _stats.row("Flood rx / tx", v);
   snprintf(v, sizeof(v), "%lu / %lu", (unsigned long)the_mesh.getNumRecvDirect(), (unsigned long)the_mesh.getNumSentDirect()); _stats.row("Direct rx / tx", v);
   snprintf(v, sizeof(v), "%lu", (unsigned long)radio_driver.getPacketsRecvErrors()); _stats.row("CRC errors", v);
+  snprintf(v, sizeof(v), "%lu", (unsigned long)the_mesh.getRadioRecoverCount()); _stats.row("Radio recoveries", v);
   snprintf(v, sizeof(v), "%lu s", (unsigned long)(radio_driver.getLastRSSI() == 0 ? 0 : 0) + (unsigned long)(millis() / 1000)); _stats.row("Uptime", v);
   snprintf(v, sizeof(v), "%u KB / %u KB", (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) / 1024)); _stats.row("Heap free / largest", v);
 }
