@@ -22,11 +22,20 @@ protected:
   int32_t _floor_sample_sum;
   uint8_t _preamble_sf;
 
+  // Last applied live radio config, cached so a full re-init (reinitRadio) can restore the
+  // running channel/power instead of reverting to the compile-time LORA_* defaults.
+  float   _cfg_freq = 0, _cfg_bw = 0;
+  uint8_t _cfg_sf = 0, _cfg_cr = 0;
+  int8_t  _cfg_tx_dbm = 0;
+  bool    _cfg_modem = false, _cfg_tx = false;
+  void cacheModem(float f, float b, uint8_t s, uint8_t c) { _cfg_freq = f; _cfg_bw = b; _cfg_sf = s; _cfg_cr = c; _cfg_modem = true; }
+
   void idle();
   void startRecv();
   float packetScoreInt(float snr, int sf, int packet_len);
   virtual bool isReceivingPacket() =0;
   virtual void doResetAGC();
+  virtual void clearChipErrors() { }   // Rx-stall recovery hook (see restartRecv); chip-specific override
 
 public:
   RadioLibWrapper(PhysicalLayer& radio, mesh::MainBoard& board) : _radio(&radio), _board(&board), _preamble_sf(0) { n_recv = n_sent = 0; }
@@ -39,6 +48,8 @@ public:
   bool isSendComplete() override;
   void onSendFinished() override;
   bool isInRecvMode() const override;
+  bool restartRecv() override;
+  virtual bool reinitRadio() { return restartRecv(); }   // Tier-2 recovery; SX1262 overrides with a full std_init
   bool isChannelActive();
 
   bool isReceiving() override {

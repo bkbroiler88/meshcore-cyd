@@ -69,6 +69,16 @@ public:
 
   virtual void resetAGC() { }
 
+  // Force the radio back into Rx after it has wedged out of Rx mode (e.g. an SX126x
+  // Rx state-machine lockup after long idle). Does standby + startReceive, which the
+  // normal recvRaw() retry path omits. Returns true if Rx was re-armed. Default no-op.
+  virtual bool restartRecv() { return false; }
+
+  // Tier-2 recovery: full radio re-initialisation over SPI (re-write all config
+  // registers, restore the live channel) for a wedge that a plain restartRecv() can't
+  // clear -- used when there is no NRST pin to hardware-reset the chip. Default no-op.
+  virtual bool reinitRadio() { return false; }
+
   virtual bool isInRecvMode() const = 0;
 
   /**
@@ -123,8 +133,10 @@ class Dispatcher {
   unsigned long radio_nonrx_start;
   unsigned long next_floor_calib_time, next_agc_reset_time;
   bool  prev_isrecv_mode;
+  uint8_t radio_stall_count;   // consecutive 8s Rx-stall events, for tier-1->tier-2 escalation
   uint32_t n_sent_flood, n_sent_direct;
   uint32_t n_recv_flood, n_recv_direct;
+  uint32_t n_radio_recover;   // times the Rx-stall watchdog re-armed the radio
   unsigned long tx_budget_ms;
   unsigned long last_budget_update;
   unsigned long duty_cycle_window_ms;
@@ -148,6 +160,7 @@ protected:
     next_floor_calib_time = next_agc_reset_time = 0;
     _err_flags = 0;
     radio_nonrx_start = 0;
+    radio_stall_count = 0;
     prev_isrecv_mode = true;
     tx_budget_ms = 0;
     last_budget_update = 0;
@@ -187,8 +200,10 @@ public:
   uint32_t getNumSentDirect() const { return n_sent_direct; }
   uint32_t getNumRecvFlood() const { return n_recv_flood; }
   uint32_t getNumRecvDirect() const { return n_recv_direct; }
+  uint32_t getRadioRecoverCount() const { return n_radio_recover; }
   void resetStats() {
     n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = 0;
+    n_radio_recover = 0;
     _err_flags = 0;
   }
 

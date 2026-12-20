@@ -19,6 +19,7 @@ namespace mesh {
 void Dispatcher::begin() {
   n_sent_flood = n_sent_direct = 0;
   n_recv_flood = n_recv_direct = 0;
+  n_radio_recover = 0;
   _err_flags = 0;
   radio_nonrx_start = _ms->getMillis();
 
@@ -77,10 +78,31 @@ void Dispatcher::loop() {
     prev_isrecv_mode = is_recv;
     if (!is_recv) {
       radio_nonrx_start = _ms->getMillis();
+    } else {
+      radio_stall_count = 0;   // recovered: reset the escalation ladder
     }
   }
   if (!is_recv && _ms->getMillis() - radio_nonrx_start > 8000) {   // radio has not been in Rx mode for 8 seconds!
     _err_flags |= ERR_EVENT_STARTRX_TIMEOUT;
+    // Rx-stall watchdog. The detection above used to only raise a flag. An SX126x Rx
+    // state-machine can wedge after long idle -- the chip drops out of Rx and recvRaw()'s
+    // retry only re-issues a bare startReceive() (no standby), which the wedged chip
+    // rejects, so it stays silent (no TX or RX) until reboot. There is no NRST pin on this
+    // board, so recovery is SPI-only and escalates:
+    //   tier 1 (first ~16 s): standby + clear-errors + startReceive -- cheap, config-safe.
+    //   tier 2 (still stuck):  full std_init re-config over SPI + restore live channel.
+    radio_stall_count++;
+    bool ok;
+    if (radio_stall_count >= 3) {           // tier 1 hasn't taken after ~24 s -> full re-init
+      ok = _radio->reinitRadio();
+      radio_stall_count = 0;                // restart the ladder after the heavy attempt
+      MESH_DEBUG_PRINTLN("%s Dispatcher::loop(): radio Rx stalled, full re-init (%s)", getLogDateTime(), ok ? "ok" : "FAILED");
+    } else {
+      ok = _radio->restartRecv();
+      MESH_DEBUG_PRINTLN("%s Dispatcher::loop(): radio Rx stalled, re-armed (%s)", getLogDateTime(), ok ? "ok" : "FAILED");
+    }
+    if (ok) n_radio_recover++;
+    radio_nonrx_start = _ms->getMillis();   // rate-limit: at most one attempt per 8 s
   }
 
   if (outbound) {  // waiting for outbound send to be completed

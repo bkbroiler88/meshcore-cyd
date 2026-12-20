@@ -21,11 +21,34 @@ public:
     PacketMillis pm = calcMaxPacketMillis(sf, bw, cr, preambleLengthForSF(sf));
     ((CustomSX1262 *)_radio)->setPreambleMillis(pm.preambleMillis);
     ((CustomSX1262 *)_radio)->setMaxPayloadMillis(pm.payloadMillis);
+    cacheModem(freq, bw, sf, cr);   // remember live channel for reinitRadio()
   }
 
-  bool isReceivingPacket() override { 
+  // Tier-2 Rx-stall recovery for boards with NO wired NRST: re-run the full chip init
+  // over SPI (std_init re-writes every config register -- the part of a reboot that does
+  // not depend on the reset pin), then restore the live channel/power and re-arm Rx. Used
+  // when a plain standby+startReceive (restartRecv) hasn't cleared the wedge.
+  bool reinitRadio() override {
+    if (!((CustomSX1262 *)_radio)->std_init()) {   // spi=NULL: reconfigure, don't re-begin the shared bus
+      MESH_DEBUG_PRINTLN("CustomSX1262Wrapper: reinitRadio std_init failed");
+      return false;
+    }
+    if (_cfg_modem) setParams(_cfg_freq, _cfg_bw, _cfg_sf, _cfg_cr);   // restore running channel (not LORA_* defaults)
+    if (_cfg_tx)    setTxPower(_cfg_tx_dbm);
+  #ifdef SX126X_RX_BOOSTED_GAIN
+    setRxBoostedGainMode(SX126X_RX_BOOSTED_GAIN);
+  #endif
+    return restartRecv();   // standby + startReceive, sets state
+  }
+
+  bool isReceivingPacket() override {
     return ((CustomSX1262 *)_radio)->isReceiving();
   }
+
+  // Rx-stall recovery hook: clear any latched SX1262 device errors (PLL/XOSC/image-cal
+  // etc. that can wedge the state machine). Called by RadioLibWrapper::restartRecv()
+  // between standby() and startReceive(); modem config survives, so nothing is lost.
+  void clearChipErrors() override { ((CustomSX1262 *)_radio)->clearDeviceErrors(); }
   float getCurrentRSSI() override {
     return ((CustomSX1262 *)_radio)->getRSSI(false);
   }

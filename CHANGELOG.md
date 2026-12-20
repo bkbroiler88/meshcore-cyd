@@ -3,6 +3,22 @@
 CYD-specific changes on top of the [meshcore-dev/meshcore](https://github.com/meshcore-dev/meshcore)
 snapshot (`81dbae5`, 2026-10-15). Dates are when the change landed on `main`.
 
+## 2026-12-20
+
+- **LoRa radio Rx-stall watchdog.** The dispatcher already detected "radio not in Rx
+  for 8 s" but only raised an error flag and never recovered the radio: an SX126x Rx
+  state-machine can wedge after long idle (the chip drops out of Rx; `recvRaw()`'s retry
+  only re-issues a bare `startReceive()` with no `standby()`, which the wedged chip
+  rejects), so the node went silent for both TX and RX until a reboot while the UI and
+  BLE kept running. Reported on the CYD35 companion; the fix is in the shared
+  dispatcher/radio layer so it also covers the 2.8 companion, the repeaters, and the
+  XIAO nRF52 nodes. These boards have **no wired NRST**, so recovery is SPI-only and
+  escalates: tier 1 (first ~16 s) does `standby` + clear device errors + `startReceive`
+  (config-safe); tier 2 (still stuck) does a full `std_init` re-config over SPI and
+  restores the live channel/power. A recovery counter is exposed via
+  `getRadioRecoverCount()`. Files: `Dispatcher.h/.cpp`, `RadioLibWrappers.h/.cpp`,
+  `CustomSX1262Wrapper.h`. Rebuilt the CYD35 companion merged image for the flasher.
+
 ## 2026-12-06
 
 - **GPS watchdog now also catches "RX never armed at boot."** Field testing showed

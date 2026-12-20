@@ -48,6 +48,7 @@ uint32_t RadioLibWrapper::getRngSeed() {
 }
 
 void RadioLibWrapper::setTxPower(int8_t dbm) {
+  _cfg_tx_dbm = dbm; _cfg_tx = true;   // cache ANTENNA dbm for reinitRadio() to restore
 #if defined(USE_LR2021)
   idle();
 #endif
@@ -128,6 +129,23 @@ void RadioLibWrapper::startRecv() {
 
 bool RadioLibWrapper::isInRecvMode() const {
   return (state & ~STATE_INT_READY) == STATE_RX;
+}
+
+bool RadioLibWrapper::restartRecv() {
+  // Recover a radio that has wedged out of Rx. The crucial step the normal retry path
+  // (recvRaw) omits is the standby() first: an SX126x stuck in a bad mode/state rejects
+  // a direct SetRx, but accepts SetStandby -> SetRx. standby() preserves all modem
+  // registers (freq/bw/sf/cr/sync/power), so no reconfiguration is needed.
+  _radio->standby();
+  clearChipErrors();    // chip-specific: clear latched device errors (no-op by default)
+  int err = _radio->startReceive();
+  if (err == RADIOLIB_ERR_NONE) {
+    state = STATE_RX;
+    return true;
+  }
+  state = STATE_IDLE;   // leave it for the normal loop to keep retrying
+  MESH_DEBUG_PRINTLN("RadioLibWrapper: restartRecv startReceive err=%d", err);
+  return false;
 }
 
 int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
