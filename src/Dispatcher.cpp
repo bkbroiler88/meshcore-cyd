@@ -16,10 +16,24 @@ namespace mesh {
   #define NOISE_FLOOR_CALIB_INTERVAL   2000     // 2 seconds
 #endif
 
+#ifndef RADIO_PROBE_INTERVAL
+  #define RADIO_PROBE_INTERVAL   45000   // 45s between idle-wedge liveness probes (cheap read-only SPI)
+#endif
+#ifndef MAX_CHIP_DEAD_PROBES
+  #define MAX_CHIP_DEAD_PROBES   5       // consecutive dead probes (despite recovery) -> reboot backstop
+#endif
+#ifndef RADIO_REBOOT_DEFER_MS
+  #define RADIO_REBOOT_DEFER_MS   3000   // let logs flush / BLE notify before the backstop reboot
+#endif
+
 void Dispatcher::begin() {
   n_sent_flood = n_sent_direct = 0;
   n_recv_flood = n_recv_direct = 0;
   n_radio_recover = 0;
+  tx_fail_count = 0;
+  chip_dead_count = 0;
+  radio_reboot_at = 0;
+  next_radio_probe_time = futureMillis(RADIO_PROBE_INTERVAL);
   _err_flags = 0;
   radio_nonrx_start = _ms->getMillis();
 
@@ -64,13 +78,83 @@ uint32_t Dispatcher::getCADFailMaxDuration() const {
   return 4000;   // 4 seconds
 }
 
+void Dispatcher::recoverTxStall() {
+  // TX-stall watchdog. A send whose done-IRQ never fires (or whose startTransmit() keeps
+  // erroring) leaves the chip wedged, but onSendFinished()/recvRaw() put it back into Rx
+  // afterwards -- so isInRecvMode() reports true and the Rx-stall watchdog never sees it.
+  // The radio goes silently "TX deaf": every send times out, nothing is recovered, until
+  // reboot. Escalate on repeated failures using the same over-SPI ladder as the Rx
+  // watchdog (P_LORA_RESET is toggled by begin() but not routed to the chip on these
+  // boards, so there is no true hardware reset). Reset by a successful send in loop().
+  tx_fail_count++;
+  bool ok;
+  if (tx_fail_count >= 3) {           // tier 1 didn't clear it -> full re-config over SPI
+    ok = _radio->reinitRadio();
+    tx_fail_count = 0;
+    MESH_DEBUG_PRINTLN("%s Dispatcher: TX stalled, full re-init (%s)", getLogDateTime(), ok ? "ok" : "FAILED");
+  } else {                            // tier 1: cheap standby + clear-errors + re-arm Rx
+    ok = _radio->restartRecv();
+    MESH_DEBUG_PRINTLN("%s Dispatcher: TX stalled, radio re-armed (%s)", getLogDateTime(), ok ? "ok" : "FAILED");
+  }
+  if (ok) n_radio_recover++;
+}
+
+void Dispatcher::checkRadioLiveness() {
+  // Idle-wedge watchdog. An SX126x can wedge after hours of idle (latched PLL/XOSC/image-cal
+  // error, or the state machine dropping out of Rx). The existing Rx-stall watchdog is blind
+  // to this because isInRecvMode() is a *cached* flag that stays RX forever after the last
+  // arm, and the TX-stall watchdog never runs with nothing queued -- so the node sits silently
+  // deaf until someone tries to TX or open the spectrum analyzer. probeRadioLive() actually
+  // asks the chip (read-only, mode-preserving). On a confirmed wedge, run the same escalation
+  // ladder; if the chip stays dead across many probes despite re-init, reboot (NRST is not
+  // routed to the chip on these boards, so a reboot is the only true power-on-reset left).
+  if (!millisHasNowPassed(next_radio_probe_time)) return;
+  next_radio_probe_time = futureMillis(RADIO_PROBE_INTERVAL);
+  if (outbound) return;                 // mid-send: leave the radio alone
+  if (_radio->isReceiving()) return;    // mid-reception: don't probe/disturb
+
+  if (_radio->probeRadioLive()) {       // genuinely armed in Rx
+    chip_dead_count = 0;                // a live probe is the ONLY thing that clears the backstop
+    radio_stall_count = 0;
+    return;
+  }
+
+  // confirmed wedged at idle
+  _err_flags |= ERR_EVENT_STARTRX_TIMEOUT;
+  chip_dead_count++;
+  bool ok;
+  if (radio_stall_count >= 2) {         // after a couple of cheap re-arms, escalate to full re-init
+    ok = _radio->reinitRadio();
+    radio_stall_count = 0;
+    MESH_DEBUG_PRINTLN("%s Dispatcher: idle radio wedge, full re-init (%s)", getLogDateTime(), ok ? "ok" : "FAILED");
+  } else {
+    ok = _radio->restartRecv();
+    radio_stall_count++;
+    MESH_DEBUG_PRINTLN("%s Dispatcher: idle radio wedge, re-armed (%s)", getLogDateTime(), ok ? "ok" : "FAILED");
+  }
+  if (ok) n_radio_recover++;
+
+  if (chip_dead_count >= MAX_CHIP_DEAD_PROBES && radio_reboot_at == 0) {
+    radio_reboot_at = futureMillis(RADIO_REBOOT_DEFER_MS);   // deferred reboot backstop
+    MESH_DEBUG_PRINTLN("%s Dispatcher: radio dead after %d probes, scheduling reboot", getLogDateTime(), (int)chip_dead_count);
+  }
+}
+
 void Dispatcher::loop() {
+  // deferred reboot backstop (set by checkRadioLiveness when the chip stays dead)
+  if (radio_reboot_at != 0 && millisHasNowPassed(radio_reboot_at) && outbound == NULL) {
+    MESH_DEBUG_PRINTLN("%s Dispatcher: radio unrecoverable, rebooting now", getLogDateTime());
+    _radio->rebootBoard();
+  }
+
   if (millisHasNowPassed(next_floor_calib_time)) {
     _radio->triggerNoiseFloorCalibrate(getInterferenceThreshold());
     _radio->setCADEnabled(getCADEnabled());
     next_floor_calib_time = futureMillis(NOISE_FLOOR_CALIB_INTERVAL);
   }
   _radio->loop();
+
+  checkRadioLiveness();   // idle-wedge watchdog (throttled internally)
 
   // check for radio 'stuck' in mode other than Rx
   bool is_recv = _radio->isInRecvMode();
@@ -87,8 +171,9 @@ void Dispatcher::loop() {
     // Rx-stall watchdog. The detection above used to only raise a flag. An SX126x Rx
     // state-machine can wedge after long idle -- the chip drops out of Rx and recvRaw()'s
     // retry only re-issues a bare startReceive() (no standby), which the wedged chip
-    // rejects, so it stays silent (no TX or RX) until reboot. There is no NRST pin on this
-    // board, so recovery is SPI-only and escalates:
+    // rejects, so it stays silent (no TX or RX) until reboot. begin() does toggle
+    // P_LORA_RESET (GPIO22/25), but that pad is not routed to the chip's NRST on these
+    // boards, so a true hardware reset isn't available -- recovery is over SPI and escalates:
     //   tier 1 (first ~16 s): standby + clear-errors + startReceive -- cheap, config-safe.
     //   tier 2 (still stuck):  full std_init re-config over SPI + restore live channel.
     radio_stall_count++;
@@ -128,6 +213,7 @@ void Dispatcher::loop() {
       }
 
       _radio->onSendFinished();
+      tx_fail_count = 0;   // a send actually completed -> chip is transmitting again
       logTx(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
       if (outbound->isRouteFlood()) {
         n_sent_flood++;
@@ -144,6 +230,8 @@ void Dispatcher::loop() {
 
       releasePacket(outbound);  // return to pool
       outbound = NULL;
+
+      recoverTxStall();   // TX-deaf watchdog: the done-IRQ never fired -> escalate recovery
     } else {
       return;  // can't do any more radio activity until send is complete or timed out
     }
@@ -353,9 +441,11 @@ void Dispatcher::checkSend() {
         MESH_DEBUG_PRINTLN("%s Dispatcher::loop(): ERROR: send start failed!", getLogDateTime());
 
         logTxFail(outbound, outbound->getRawLength());
-  
+
         releasePacket(outbound);  // return to pool
         outbound = NULL;
+
+        recoverTxStall();   // TX-deaf watchdog: startTransmit() rejected -> escalate recovery
         return;
       }
       outbound_expiry = futureMillis(max_airtime);

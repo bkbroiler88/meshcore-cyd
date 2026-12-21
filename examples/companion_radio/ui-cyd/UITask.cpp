@@ -1030,6 +1030,16 @@ void UITask::enterSpectrum() {
   _specWfHead = 0; _sweeps = 0; _sweepRate = 0; _sweepRateAt = millis();
   _specPeakDbm = -200; _specPeakHz = 0; _specPos = 0;
   _specOwn = radio_driver.spectrumBegin();
+  if (!_specOwn) {
+    // The analyzer is the one place the idle SX1262 wedge is reliably hit ("Radio busy").
+    // Heal it in place: run the recovery ladder (cheap standby+clear-errors re-arm, then a
+    // full re-init over SPI) and retry once each before giving up.
+    radio_driver.restartRecv();
+    if (!(_specOwn = radio_driver.spectrumBegin())) {
+      radio_driver.reinitRadio();
+      _specOwn = radio_driver.spectrumBegin();
+    }
+  }
   setScreen(Screen::SPECTRUM);
   if (!_specOwn) showAlert("Radio busy, try again", 1500);
 }

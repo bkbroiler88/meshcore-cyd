@@ -50,6 +50,7 @@ public:
   bool isInRecvMode() const override;
   bool restartRecv() override;
   virtual bool reinitRadio() { return restartRecv(); }   // Tier-2 recovery; SX1262 overrides with a full std_init
+  void rebootBoard() override { _board->reboot(); }       // reboot backstop (idle-wedge watchdog, last resort)
   bool isChannelActive();
 
   bool isReceiving() override {

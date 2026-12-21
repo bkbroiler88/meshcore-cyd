@@ -74,10 +74,23 @@ public:
   // normal recvRaw() retry path omits. Returns true if Rx was re-armed. Default no-op.
   virtual bool restartRecv() { return false; }
 
-  // Tier-2 recovery: full radio re-initialisation over SPI (re-write all config
-  // registers, restore the live channel) for a wedge that a plain restartRecv() can't
-  // clear -- used when there is no NRST pin to hardware-reset the chip. Default no-op.
+  // Tier-2 recovery: full radio re-initialisation over SPI (re-write every config
+  // register + restore the live channel) for a wedge a plain restartRecv() can't clear.
+  // On these boards begin() does toggle P_LORA_RESET, but that pad is not routed to the
+  // chip's NRST, so this is effectively an over-SPI reconfigure, not a hardware reset.
+  // Default no-op.
   virtual bool reinitRadio() { return false; }
+
+  // Live, read-only liveness probe (does NOT change radio mode): true only if the chip is
+  // genuinely armed in receive. Unlike isInRecvMode() -- a cached software flag that stays
+  // RX forever after the last arm and so is blind to an idle state-machine wedge -- this
+  // actually asks the chip. Default true (radios without a probe are assumed live, so the
+  // idle-wedge watchdog is a no-op for them).
+  virtual bool probeRadioLive() { return true; }
+
+  // Reboot backstop for a chip that stays dead after repeated reinitRadio(). Routed through
+  // the radio because the Dispatcher has no board handle. Default no-op.
+  virtual void rebootBoard() { }
 
   virtual bool isInRecvMode() const = 0;
 
@@ -132,8 +145,12 @@ class Dispatcher {
   unsigned long cad_busy_start;
   unsigned long radio_nonrx_start;
   unsigned long next_floor_calib_time, next_agc_reset_time;
+  unsigned long next_radio_probe_time;   // throttle for the idle-wedge liveness probe
+  unsigned long radio_reboot_at;          // 0 = none; else deferred reboot-backstop deadline
   bool  prev_isrecv_mode;
   uint8_t radio_stall_count;   // consecutive 8s Rx-stall events, for tier-1->tier-2 escalation
+  uint8_t tx_fail_count;       // consecutive TX start-fails/timeouts, for tier-1->tier-2 escalation
+  uint8_t chip_dead_count;     // consecutive liveness probes that found the chip dead; reset only by a live probe
   uint32_t n_sent_flood, n_sent_direct;
   uint32_t n_recv_flood, n_recv_direct;
   uint32_t n_radio_recover;   // times the Rx-stall watchdog re-armed the radio
@@ -143,6 +160,8 @@ class Dispatcher {
 
   void processRecvPacket(Packet* pkt);
   void updateTxBudget();
+  void recoverTxStall();       // escalating recovery after repeated TX start-fails/timeouts
+  void checkRadioLiveness();   // idle-wedge watchdog: live probe -> escalating recovery -> reboot backstop
 
 protected:
   PacketManager* _mgr;
@@ -160,7 +179,11 @@ protected:
     next_floor_calib_time = next_agc_reset_time = 0;
     _err_flags = 0;
     radio_nonrx_start = 0;
+    next_radio_probe_time = 0;
+    radio_reboot_at = 0;
     radio_stall_count = 0;
+    tx_fail_count = 0;
+    chip_dead_count = 0;
     prev_isrecv_mode = true;
     tx_budget_ms = 0;
     last_budget_update = 0;

@@ -3,6 +3,29 @@
 CYD-specific changes on top of the [meshcore-dev/meshcore](https://github.com/meshcore-dev/meshcore)
 snapshot (`81dbae5`, 2026-10-15). Dates are when the change landed on `main`.
 
+## 2026-12-21
+
+- **LoRa radio idle-wedge watchdog + TX-deaf recovery.** Field follow-up to the Dec-20
+  Rx-stall fix: an SX126x can wedge after *hours of idle* with RX still *appearing* fine —
+  the actual "radio goes deaf" symptom. The Dec-20 watchdog was blind to this because
+  `isInRecvMode()` is a cached software flag that stays Rx forever after the last arm, and
+  with nothing queued the TX path never runs either, so the node sat silently deaf (UI/BLE
+  alive) until someone tried to TX or opened the Spectrum Analyzer ("Radio busy") — a reboot
+  being the only fix. Added: (1) a live, read-only liveness probe (`probeRadioLive()`; the
+  SX1262 reads `getDeviceErrors()` + `getStatus()` chip-mode, mode-preserving) that actually
+  asks the chip instead of trusting the cached flag; (2) a throttled idle tick
+  (`checkRadioLiveness()`, ~45 s) that runs the existing recovery ladder on a confirmed
+  wedge; (3) a deferred reboot backstop after 5 consecutive dead probes, cleared only by a
+  genuinely live probe (`P_LORA_RESET` is toggled by `begin()` but not routed to the chip on
+  these boards, so a reboot is the only true power-on reset left); (4) the Spectrum Analyzer
+  now self-heals — runs the ladder and retries `spectrumBegin()` before showing "Radio busy";
+  (5) a dedicated TX-deaf watchdog (`recoverTxStall()`) for repeated TX start-fails/timeouts.
+  All new logic sits behind virtuals with safe defaults, so non-SX126x backends are
+  unaffected. Recoveries feed the existing `getRadioRecoverCount()` / "Radio recoveries"
+  Stats row. Verified on the CYD35 companion with a temporary force-wedge build (the counter
+  incremented on recovery). Files: `Dispatcher.h/.cpp`, `RadioLibWrappers.h`,
+  `CustomSX1262Wrapper.h`, `ui-cyd/UITask.cpp`. Rebuilt the CYD35 companion merged image.
+
 ## 2026-12-20
 
 - **LoRa radio Rx-stall watchdog.** The dispatcher already detected "radio not in Rx
@@ -12,7 +35,8 @@ snapshot (`81dbae5`, 2026-10-15). Dates are when the change landed on `main`.
   rejects), so the node went silent for both TX and RX until a reboot while the UI and
   BLE kept running. Reported on the CYD35 companion; the fix is in the shared
   dispatcher/radio layer so it also covers the 2.8 companion, the repeaters, and the
-  XIAO nRF52 nodes. These boards have **no wired NRST**, so recovery is SPI-only and
+  XIAO nRF52 nodes. On these boards `begin()` toggles `P_LORA_RESET` but that pad is not
+  routed to the chip's NRST, so recovery is over SPI and
   escalates: tier 1 (first ~16 s) does `standby` + clear device errors + `startReceive`
   (config-safe); tier 2 (still stuck) does a full `std_init` re-config over SPI and
   restores the live channel/power. A recovery counter is exposed via
