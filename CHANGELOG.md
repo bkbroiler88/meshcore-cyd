@@ -29,7 +29,8 @@ snapshot (`81dbae5`, 2026-10-15). Dates are when the change landed on `main`.
   (An interim same-day attempt used a `getStatus()`/`getDeviceErrors()` liveness *poll* with the
   reboot backstop on by default; SX126x GetStatus's mode field reads unreliably in Rx-continuous, so
   it false-"dead"-ed a healthy radio into a reboot loop — replaced by the return-code approach above
-  before this shipped.)
+  before this shipped.) All six web-flasher images carry the fix (shared dispatcher): the 2.8"/3.5"
+  companions + repeaters and both XIAO nRF52 UF2s were rebuilt.
 
 ## 2026-12-20
 
