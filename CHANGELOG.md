@@ -5,32 +5,34 @@ snapshot (`81dbae5`, 2026-10-15). Dates are when the change landed on `main`.
 
 ## 2026-12-21
 
-- **LoRa radio idle-wedge watchdog + TX-deaf recovery.** Field follow-up to the Dec-20
-  Rx-stall fix: an SX126x can wedge after *hours of idle* with RX still *appearing* fine —
-  the actual "radio goes deaf" symptom. The Dec-20 watchdog was blind to this because
-  `isInRecvMode()` is a cached software flag that stays Rx forever after the last arm, and
-  with nothing queued the TX path never runs either, so the node sat silently deaf (UI/BLE
-  alive) until someone tried to TX or opened the Spectrum Analyzer ("Radio busy") — a reboot
-  being the only fix. Detection uses the model proven in the Meshtastic port on this exact
-  hardware — the **return code of the Rx re-arm**, never a chip-status poll: `checkRadioLiveness()`
-  runs on a throttled idle tick (~45 s) and, on an otherwise-idle radio (skipped if a packet was
-  heard within the window — `last_rx_ms`), re-arms Rx via `restartRecv()`. A healthy chip accepts
-  `standby`+`startReceive` (returns OK → treated as alive); a wedged one (BUSY stuck / dead state
-  machine) rejects it → escalate to a full `reinitRadio()`. A return code cannot false-positive a
-  working chip. Also: the Spectrum Analyzer self-heals (runs the ladder + retries `spectrumBegin()`
-  before showing "Radio busy"); a dedicated TX-deaf watchdog (`recoverTxStall()`) covers repeated
-  TX start-fails/timeouts; and a reboot backstop exists but is **opt-in** (`-DRADIO_WEDGE_REBOOT`,
-  off by default) and only reachable when re-arm *and* re-init both fail. All new logic sits behind
-  virtuals with safe defaults, so non-SX126x backends are unaffected. Recoveries feed the existing
-  `getRadioRecoverCount()` / "Radio recoveries" Stats row (stays 0 in normal operation).
-  Verified on the CYD35 companion: a temporary force-wedge build caught + recovered the wedge, and
-  a soak confirmed "Radio recoveries" stays 0 with no reboots. Files: `Dispatcher.h/.cpp`,
-  `RadioLibWrappers.h`, `CustomSX1262Wrapper.h`, `ui-cyd/UITask.cpp`. Rebuilt the CYD35 merged image.
-  (An interim same-day attempt used a `getStatus()`/`getDeviceErrors()` liveness *poll* with the
-  reboot backstop on by default; SX126x GetStatus's mode field reads unreliably in Rx-continuous, so
-  it false-"dead"-ed a healthy radio into a reboot loop — replaced by the return-code approach above
-  before this shipped.) All six web-flasher images carry the fix (shared dispatcher): the 2.8"/3.5"
-  companions + repeaters and both XIAO nRF52 UF2s were rebuilt.
+- **LoRa radio idle-wedge watchdog + TX-deaf recovery.** Field follow-up to the Dec-20 Rx-stall fix.
+  - *Symptom:* an SX126x can wedge after *hours of idle* with RX still *appearing* fine (the
+    "radio goes deaf" symptom). The Dec-20 watchdog was blind to it — `isInRecvMode()` is a cached
+    flag that stays Rx after the last arm, and with nothing queued the TX path never runs — so the
+    node sat silently deaf (UI/BLE alive) until a TX attempt or opening the Spectrum Analyzer
+    ("Radio busy"); only a reboot cleared it.
+  - *Detection:* uses the model proven in the Meshtastic port on this hardware — the **return code
+    of the Rx re-arm**, never a chip-status poll. `checkRadioLiveness()` runs on a throttled idle
+    tick (~45 s) and, on an otherwise-idle radio (skipped if a packet was heard within the window,
+    `last_rx_ms`), re-arms Rx via `restartRecv()`: a healthy chip accepts `standby`+`startReceive`
+    (→ alive), a wedged one (BUSY stuck / dead state machine) rejects it → escalate to
+    `reinitRadio()`. A return code cannot false-positive a working chip.
+  - *Also:* the Spectrum Analyzer self-heals (runs the ladder + retries `spectrumBegin()` before
+    showing "Radio busy"); a dedicated TX-deaf watchdog (`recoverTxStall()`) covers repeated TX
+    start-fails/timeouts.
+  - *Safety:* all new logic sits behind virtuals with safe defaults, so non-SX126x backends are
+    unaffected. The reboot backstop is **opt-in** (`-DRADIO_WEDGE_REBOOT`, off by default) and only
+    reachable when re-arm *and* re-init both fail. Recoveries feed the existing
+    `getRadioRecoverCount()` / "Radio recoveries" Stats row (stays 0 in normal operation).
+  - *Verified:* on the CYD35 companion — a temporary force-wedge build caught + recovered the
+    wedge, and a soak confirmed "Radio recoveries" stays 0 with no reboots.
+  - *Shipped:* `Dispatcher.h/.cpp`, `RadioLibWrappers.h`, `CustomSX1262Wrapper.h`,
+    `ui-cyd/UITask.cpp`; all six web-flasher images rebuilt (2.8"/3.5" companions + repeaters and
+    both XIAO nRF52 UF2s — the fix is in the shared dispatcher, so every role/board gets it).
+  - *Note:* an interim same-day attempt used a `getStatus()`/`getDeviceErrors()` liveness *poll*
+    with the reboot backstop on by default; SX126x GetStatus's mode field reads unreliably in
+    Rx-continuous, so it false-"dead"-ed a healthy radio into a reboot loop — replaced by the
+    return-code approach above before this shipped.
 
 ## 2026-12-20
 
