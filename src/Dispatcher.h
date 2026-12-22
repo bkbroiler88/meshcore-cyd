@@ -81,13 +81,6 @@ public:
   // Default no-op.
   virtual bool reinitRadio() { return false; }
 
-  // Live, read-only liveness probe (does NOT change radio mode): true only if the chip is
-  // genuinely armed in receive. Unlike isInRecvMode() -- a cached software flag that stays
-  // RX forever after the last arm and so is blind to an idle state-machine wedge -- this
-  // actually asks the chip. Default true (radios without a probe are assumed live, so the
-  // idle-wedge watchdog is a no-op for them).
-  virtual bool probeRadioLive() { return true; }
-
   // Reboot backstop for a chip that stays dead after repeated reinitRadio(). Routed through
   // the radio because the Dispatcher has no board handle. Default no-op.
   virtual void rebootBoard() { }
@@ -145,8 +138,9 @@ class Dispatcher {
   unsigned long cad_busy_start;
   unsigned long radio_nonrx_start;
   unsigned long next_floor_calib_time, next_agc_reset_time;
-  unsigned long next_radio_probe_time;   // throttle for the idle-wedge liveness probe
+  unsigned long next_radio_probe_time;   // throttle for the idle-wedge re-arm check
   unsigned long radio_reboot_at;          // 0 = none; else deferred reboot-backstop deadline
+  unsigned long last_rx_ms;               // last time a full packet was demodulated (chip is provably live)
   bool  prev_isrecv_mode;
   uint8_t radio_stall_count;   // consecutive 8s Rx-stall events, for tier-1->tier-2 escalation
   uint8_t tx_fail_count;       // consecutive TX start-fails/timeouts, for tier-1->tier-2 escalation
@@ -181,6 +175,7 @@ protected:
     radio_nonrx_start = 0;
     next_radio_probe_time = 0;
     radio_reboot_at = 0;
+    last_rx_ms = 0;
     radio_stall_count = 0;
     tx_fail_count = 0;
     chip_dead_count = 0;

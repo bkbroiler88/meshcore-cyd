@@ -11,20 +11,25 @@ snapshot (`81dbae5`, 2026-10-15). Dates are when the change landed on `main`.
   `isInRecvMode()` is a cached software flag that stays Rx forever after the last arm, and
   with nothing queued the TX path never runs either, so the node sat silently deaf (UI/BLE
   alive) until someone tried to TX or opened the Spectrum Analyzer ("Radio busy") — a reboot
-  being the only fix. Added: (1) a live, read-only liveness probe (`probeRadioLive()`; the
-  SX1262 reads `getDeviceErrors()` + `getStatus()` chip-mode, mode-preserving) that actually
-  asks the chip instead of trusting the cached flag; (2) a throttled idle tick
-  (`checkRadioLiveness()`, ~45 s) that runs the existing recovery ladder on a confirmed
-  wedge; (3) a deferred reboot backstop after 5 consecutive dead probes, cleared only by a
-  genuinely live probe (`P_LORA_RESET` is toggled by `begin()` but not routed to the chip on
-  these boards, so a reboot is the only true power-on reset left); (4) the Spectrum Analyzer
-  now self-heals — runs the ladder and retries `spectrumBegin()` before showing "Radio busy";
-  (5) a dedicated TX-deaf watchdog (`recoverTxStall()`) for repeated TX start-fails/timeouts.
-  All new logic sits behind virtuals with safe defaults, so non-SX126x backends are
-  unaffected. Recoveries feed the existing `getRadioRecoverCount()` / "Radio recoveries"
-  Stats row. Verified on the CYD35 companion with a temporary force-wedge build (the counter
-  incremented on recovery). Files: `Dispatcher.h/.cpp`, `RadioLibWrappers.h`,
-  `CustomSX1262Wrapper.h`, `ui-cyd/UITask.cpp`. Rebuilt the CYD35 companion merged image.
+  being the only fix. Detection uses the model proven in the Meshtastic port on this exact
+  hardware — the **return code of the Rx re-arm**, never a chip-status poll: `checkRadioLiveness()`
+  runs on a throttled idle tick (~45 s) and, on an otherwise-idle radio (skipped if a packet was
+  heard within the window — `last_rx_ms`), re-arms Rx via `restartRecv()`. A healthy chip accepts
+  `standby`+`startReceive` (returns OK → treated as alive); a wedged one (BUSY stuck / dead state
+  machine) rejects it → escalate to a full `reinitRadio()`. A return code cannot false-positive a
+  working chip. Also: the Spectrum Analyzer self-heals (runs the ladder + retries `spectrumBegin()`
+  before showing "Radio busy"); a dedicated TX-deaf watchdog (`recoverTxStall()`) covers repeated
+  TX start-fails/timeouts; and a reboot backstop exists but is **opt-in** (`-DRADIO_WEDGE_REBOOT`,
+  off by default) and only reachable when re-arm *and* re-init both fail. All new logic sits behind
+  virtuals with safe defaults, so non-SX126x backends are unaffected. Recoveries feed the existing
+  `getRadioRecoverCount()` / "Radio recoveries" Stats row (stays 0 in normal operation).
+  Verified on the CYD35 companion: a temporary force-wedge build caught + recovered the wedge, and
+  a soak confirmed "Radio recoveries" stays 0 with no reboots. Files: `Dispatcher.h/.cpp`,
+  `RadioLibWrappers.h`, `CustomSX1262Wrapper.h`, `ui-cyd/UITask.cpp`. Rebuilt the CYD35 merged image.
+  (An interim same-day attempt used a `getStatus()`/`getDeviceErrors()` liveness *poll* with the
+  reboot backstop on by default; SX126x GetStatus's mode field reads unreliably in Rx-continuous, so
+  it false-"dead"-ed a healthy radio into a reboot loop — replaced by the return-code approach above
+  before this shipped.)
 
 ## 2026-12-20
 

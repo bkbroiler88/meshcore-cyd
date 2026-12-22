@@ -50,18 +50,6 @@ public:
   // etc. that can wedge the state machine). Called by RadioLibWrapper::restartRecv()
   // between standby() and startReceive(); modem config survives, so nothing is lost.
   void clearChipErrors() override { ((CustomSX1262 *)_radio)->clearDeviceErrors(); }
-
-  // Live, read-only liveness probe for the idle-wedge watchdog. Uses GetStatus + GetDeviceErrors
-  // (both read-only SPI commands that do NOT change the radio mode), so it is safe to call while
-  // the radio sits armed in Rx. Returns false when the chip is NOT genuinely receiving: a latched
-  // device error (PLL/XOSC/image-cal etc.), a chip that has fallen out of Rx mode, or a dead/BUSY-
-  // stuck SPI bus (status reads back as all-zero / all-ones). Skipped mid-packet by the caller.
-  bool probeRadioLive() override {
-    CustomSX1262* r = (CustomSX1262 *)_radio;
-    if (r->getDeviceErrors() != 0) return false;        // latched state-machine error == wedged
-    uint8_t chipMode = (r->getStatus() >> 4) & 0x07;    // SX126x GetStatus bits [6:4]: 0x5 = RX
-    return (chipMode == 0x05);
-  }
   float getCurrentRSSI() override {
     return ((CustomSX1262 *)_radio)->getRSSI(false);
   }

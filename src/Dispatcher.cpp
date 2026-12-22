@@ -33,6 +33,7 @@ void Dispatcher::begin() {
   tx_fail_count = 0;
   chip_dead_count = 0;
   radio_reboot_at = 0;
+  last_rx_ms = 0;
   next_radio_probe_time = futureMillis(RADIO_PROBE_INTERVAL);
   _err_flags = 0;
   radio_nonrx_start = _ms->getMillis();
@@ -100,52 +101,61 @@ void Dispatcher::recoverTxStall() {
 }
 
 void Dispatcher::checkRadioLiveness() {
-  // Idle-wedge watchdog. An SX126x can wedge after hours of idle (latched PLL/XOSC/image-cal
-  // error, or the state machine dropping out of Rx). The existing Rx-stall watchdog is blind
-  // to this because isInRecvMode() is a *cached* flag that stays RX forever after the last
-  // arm, and the TX-stall watchdog never runs with nothing queued -- so the node sits silently
-  // deaf until someone tries to TX or open the spectrum analyzer. probeRadioLive() actually
-  // asks the chip (read-only, mode-preserving). On a confirmed wedge, run the same escalation
-  // ladder; if the chip stays dead across many probes despite re-init, reboot (NRST is not
-  // routed to the chip on these boards, so a reboot is the only true power-on-reset left).
+  // Idle-wedge watchdog -- return-code based, ported from the Meshtastic SX126x port which is
+  // field-proven on this exact hardware. An SX126x can wedge after hours of idle (latched
+  // PLL/XOSC/image-cal error, or the state machine dropping out of Rx). The Rx-stall watchdog
+  // is blind to it (isInRecvMode() is a *cached* flag that stays RX after the last arm) and the
+  // TX-stall watchdog never runs with nothing queued, so the node sits silently deaf.
+  //
+  // We do NOT poll a chip "health" register: SX126x GetStatus's mode field is unreliable in
+  // Rx-continuous and an earlier poll-based probe false-"dead"-ed a healthy radio into a reboot
+  // loop. Instead, on an otherwise-idle radio, periodically RE-ARM Rx and trust the arm
+  // command's RETURN CODE -- a healthy chip accepts standby+startReceive (restartRecv()->true);
+  // a wedged one (BUSY stuck / dead state machine) rejects it (->false). That return code cannot
+  // false-positive a working chip. If the re-arm fails, escalate to a full re-init; the reboot
+  // backstop is opt-in (RADIO_WEDGE_REBOOT) and only reachable when re-arm AND re-init both fail.
   if (!millisHasNowPassed(next_radio_probe_time)) return;
   next_radio_probe_time = futureMillis(RADIO_PROBE_INTERVAL);
   if (outbound) return;                 // mid-send: leave the radio alone
-  if (_radio->isReceiving()) return;    // mid-reception: don't probe/disturb
+  if (_radio->isReceiving()) return;    // mid-reception: don't disturb
+  // If we've demodulated a packet within the window the chip is provably live -- don't touch it
+  // (mirrors Meshtastic's "hearing" skip, so active nodes are never re-armed).
+  if (last_rx_ms != 0 && _ms->getMillis() - last_rx_ms < RADIO_PROBE_INTERVAL) return;
 
-  if (_radio->probeRadioLive()) {       // genuinely armed in Rx
-    chip_dead_count = 0;                // a live probe is the ONLY thing that clears the backstop
-    radio_stall_count = 0;
+  if (_radio->restartRecv()) {          // re-arm accepted -> chip is alive (or just recovered)
+    chip_dead_count = 0;
     return;
   }
 
-  // confirmed wedged at idle
+  // re-arm REJECTED -> genuinely wedged; escalate to a full SPI re-config
   _err_flags |= ERR_EVENT_STARTRX_TIMEOUT;
   chip_dead_count++;
-  bool ok;
-  if (radio_stall_count >= 2) {         // after a couple of cheap re-arms, escalate to full re-init
-    ok = _radio->reinitRadio();
-    radio_stall_count = 0;
-    MESH_DEBUG_PRINTLN("%s Dispatcher: idle radio wedge, full re-init (%s)", getLogDateTime(), ok ? "ok" : "FAILED");
+  if (_radio->reinitRadio()) {
+    n_radio_recover++;
+    MESH_DEBUG_PRINTLN("%s Dispatcher: idle radio wedge recovered by re-init", getLogDateTime());
   } else {
-    ok = _radio->restartRecv();
-    radio_stall_count++;
-    MESH_DEBUG_PRINTLN("%s Dispatcher: idle radio wedge, re-armed (%s)", getLogDateTime(), ok ? "ok" : "FAILED");
+    MESH_DEBUG_PRINTLN("%s Dispatcher: idle radio wedge, re-init FAILED (%d)", getLogDateTime(), (int)chip_dead_count);
   }
-  if (ok) n_radio_recover++;
 
+#ifdef RADIO_WEDGE_REBOOT
   if (chip_dead_count >= MAX_CHIP_DEAD_PROBES && radio_reboot_at == 0) {
-    radio_reboot_at = futureMillis(RADIO_REBOOT_DEFER_MS);   // deferred reboot backstop
-    MESH_DEBUG_PRINTLN("%s Dispatcher: radio dead after %d probes, scheduling reboot", getLogDateTime(), (int)chip_dead_count);
+    radio_reboot_at = futureMillis(RADIO_REBOOT_DEFER_MS);   // deferred reboot backstop (opt-in)
+    MESH_DEBUG_PRINTLN("%s Dispatcher: radio dead after %d re-inits, scheduling reboot", getLogDateTime(), (int)chip_dead_count);
   }
+#endif
 }
 
 void Dispatcher::loop() {
-  // deferred reboot backstop (set by checkRadioLiveness when the chip stays dead)
+#ifdef RADIO_WEDGE_REBOOT
+  // Deferred reboot backstop (set by checkRadioLiveness when the chip stays dead). OFF by
+  // default: a reboot is only safe once the liveness probe is field-proven never to
+  // false-positive a healthy radio -- otherwise a bad probe reboot-loops the board. Enable
+  // with -DRADIO_WEDGE_REBOOT only after a clean soak.
   if (radio_reboot_at != 0 && millisHasNowPassed(radio_reboot_at) && outbound == NULL) {
     MESH_DEBUG_PRINTLN("%s Dispatcher: radio unrecoverable, rebooting now", getLogDateTime());
     _radio->rebootBoard();
   }
+#endif
 
   if (millisHasNowPassed(next_floor_calib_time)) {
     _radio->triggerNoiseFloorCalibrate(getInterferenceThreshold());
@@ -306,6 +316,7 @@ void Dispatcher::checkRecv() {
     uint8_t raw[MAX_TRANS_UNIT+1];
     int len = _radio->recvRaw(raw, MAX_TRANS_UNIT);
     if (len > 0) {
+      last_rx_ms = _ms->getMillis();   // proof the chip is live: skips the idle-wedge re-arm
       logRxRaw(_radio->getLastSNR(), _radio->getLastRSSI(), raw, len);
 
       pkt = _mgr->allocNew();
